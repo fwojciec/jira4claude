@@ -23,7 +23,7 @@ branches, so a change is done only when the gate is green on the tree that will 
 **Tickets**: the work graph is kept outside this repository, in the maintainer's
 ticket store (moved there on 2026-12-12; ids keep the `jir-` prefix, and the earlier
 history of the tickets is in this repository's history under `.tickets/`). There the
-tracker is `tools/tk jira4claude <command>`: one epic per milestone, tasks as children,
+tracker is `tk jira4claude <command>`: one epic per milestone, tasks as children,
 blocking edges with `dep`. `ready` lists unblocked work (not a claim); `show <id>` is
 the task's contract (description and acceptance criteria); run `dep cycle` after
 editing dependencies. `docs/plans/` stays the spec. GitHub issues are the inbox for
