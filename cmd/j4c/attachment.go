@@ -285,7 +285,9 @@ type AttachmentUploadCmd struct {
 // answer's code says the write was applied and must not be repeated. With
 // several files it counts, with the failures, toward the summary error,
 // which names it apart from them, and toward its code, that of the first
-// file not cleanly uploaded. It does not stop the run.
+// file not cleanly uploaded. It stops the run only when its answer timed
+// out after the status arrived, as any timeout does; the file is still
+// reported as attached, the rest as not tried.
 //
 // The result is printed when the run ends. If a run is interrupted, attachment
 // list KEY shows what was attached.
@@ -328,6 +330,11 @@ func (c *AttachmentUploadCmd) Run(ctx *AttachmentContext) error {
 			if firstErr == nil {
 				firstErr = appliedErr
 			}
+			if stopsUpload(err) {
+				// The answer timed out after its status: the next
+				// file would most likely wait as long.
+				stopErr = err
+			}
 			continue
 		}
 		if err != nil {
@@ -364,9 +371,11 @@ func (c *AttachmentUploadCmd) Run(ctx *AttachmentContext) error {
 		return nil
 	}
 	var parts []string
-	if len(failed) > 0 {
-		msg := fmt.Sprintf("could not upload %d of %d files: %s",
-			len(failed)+len(notTried), len(uploads.Files), strings.Join(failed, ", "))
+	if len(failed)+len(notTried) > 0 {
+		msg := fmt.Sprintf("could not upload %d of %d files", len(failed)+len(notTried), len(uploads.Files))
+		if len(failed) > 0 {
+			msg += ": " + strings.Join(failed, ", ")
+		}
 		if stopErr != nil {
 			msg += fmt.Sprintf("; stopped after %s, not tried: %s",
 				stopReason(stopErr), strings.Join(notTried, ", "))

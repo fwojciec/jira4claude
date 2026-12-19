@@ -57,6 +57,10 @@ type stubJira struct {
 	// stallMedia).
 	mediaStall chan struct{}
 
+	// writeStall, when set, makes every POST answered 2xx stall after its
+	// status and the first half of its body (see stallWriteAnswers).
+	writeStall chan struct{}
+
 	mu            sync.Mutex
 	requests      []stubRequest
 	mediaRequests []stubRequest
@@ -173,6 +177,19 @@ func (s *stubJira) stallMedia(t *testing.T) {
 	t.Cleanup(func() { close(stall) })
 }
 
+// stallWriteAnswers makes every POST that Jira would answer 2xx apply the
+// write, send the status and the first half of the answer, flush it, and
+// then wait without sending the rest, until the client goes away or the
+// test ends (the cleanup ordering is that of startHanging).
+func (s *stubJira) stallWriteAnswers(t *testing.T) {
+	t.Helper()
+	stall := make(chan struct{})
+	s.mu.Lock()
+	s.writeStall = stall
+	s.mu.Unlock()
+	t.Cleanup(func() { close(stall) })
+}
+
 func (s *stubJira) addIssue(issue *stubIssue) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -275,8 +292,23 @@ func (s *stubJira) serveJira(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	status, body := s.route(req)
+	if stall := s.writeStall; stall != nil && req.Method == http.MethodPost && status >= 200 && status <= 299 {
+		// The write is applied; its answer stops halfway. The lock is
+		// released first, so that the test can read the store meanwhile.
+		s.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		w.WriteHeader(status)
+		_, _ = w.Write(body[:len(body)/2])
+		w.(http.Flusher).Flush()
+		select {
+		case <-stall:
+		case <-r.Context().Done():
+		}
+		return
+	}
+	defer s.mu.Unlock()
 	upload := req.Method == http.MethodPost && strings.HasSuffix(req.Path, "/attachments")
 	if (status == http.StatusCreated && s.garbleCreated) || (status == http.StatusOK && upload && s.garbleUploads) {
 		w.Header().Set("Content-Type", "text/html")

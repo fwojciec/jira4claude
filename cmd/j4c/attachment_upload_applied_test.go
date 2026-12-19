@@ -161,4 +161,31 @@ func TestRun_AttachmentUploadAnswerUnreadable(t *testing.T) {
 		assert.Contains(t, res.stderr, "[error] 2 of 2 files were attached, but Jira's answer could not be read: \""+a+"\", \""+b+"\"; "+
 			"the writes were applied, do not repeat them\n")
 	})
+
+	// jir-zs5y: the status arrived, then the answer timed out. The file is
+	// attached; the timeout still stops the run.
+	t.Run("several files: an applied one whose answer timed out stops the run and is reported as attached", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		a := localFile(t, dir, "a.txt", "alpha")
+		b := localFile(t, dir, "b.txt", "bravo")
+		c := localFile(t, dir, "c.txt", "charlie")
+		u := &uploader{fails: map[string]error{"a.txt": &jira4claude.UnreadableAnswerError{Err: &jira4claude.TimeoutError{Err: &jira4claude.Error{
+			Code:    jira4claude.EInternal,
+			Message: "the transfer stalled",
+		}}}}}
+
+		res := runCLI(t, attachmentDeps(t, u.service(t)), "attachment", "upload", "TEST-1", a, b, c)
+
+		assert.Equal(t, 7, res.code)
+		assert.Equal(t, "\t5\t\ta.txt\n", res.stdout)
+		assert.Equal(t,
+			"[error] file \""+a+"\": attached \"a.txt\" to TEST-1, but Jira's answer could not be read, so its attachment ID is unknown "+
+				"(attachment list TEST-1 lists it); the write was applied, do not repeat it: the transfer stalled\n"+
+				"[error] could not upload 2 of 3 files; stopped after a timeout, not tried: \""+b+"\", \""+c+"\"; "+
+				"1 of 3 files was attached, but Jira's answer could not be read: \""+a+"\"; the write was applied, do not repeat it\n",
+			res.stderr)
+		assert.Equal(t, []string{"a.txt"}, u.names())
+	})
 }

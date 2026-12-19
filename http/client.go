@@ -294,15 +294,22 @@ func (c *Client) doRequest(req *http.Request, expectedStatus int) ([]byte, int, 
 
 		body, statusCode, err := c.doRequestOnce(req)
 		var timedOut *attemptTimeout
-		if errors.As(err, &timedOut) {
+		applied := err != nil && write && isSuccess(statusCode) && isSuccess(expectedStatus)
+		if errors.As(err, &timedOut) && !applied {
 			return nil, 0, c.timeoutError(req, timedOut)
 		}
-		if err != nil && write && isSuccess(statusCode) && isSuccess(expectedStatus) {
-			// The write was applied; only its answer was lost.
+		if applied {
+			// The write was applied; only its answer was lost, cut short
+			// or timed out after the status arrived. A timeout stays
+			// marked as one, so that a batch stops.
+			cause := err
+			if timedOut != nil {
+				cause = c.answerTimeoutError(timedOut)
+			}
 			return nil, statusCode, &jira4claude.UnreadableAnswerError{Err: &jira4claude.Error{
 				Code:    jira4claude.EInternal,
 				Message: fmt.Sprintf("Jira answered %s %s with status %d, but its body could not be read", req.Method, req.URL.Path, statusCode),
-				Inner:   err,
+				Inner:   cause,
 			}}
 		}
 		if err != nil {
@@ -688,7 +695,8 @@ func rewindBody(req *http.Request) error {
 
 // doRequestOnce executes a single HTTP request attempt, under the client's
 // timeout when it has one (see WithTimeout). A timed-out attempt returns an
-// *attemptTimeout.
+// *attemptTimeout, with the response's status code when the status arrived
+// before the time ran out (0 otherwise).
 func (c *Client) doRequestOnce(req *http.Request) ([]byte, int, error) {
 	if c.timeout <= 0 {
 		return c.exchange(req, func() {})
@@ -714,7 +722,9 @@ func (c *Client) doRequestOnce(req *http.Request) ([]byte, int, error) {
 	body, status, err := c.exchange(attempt, kick)
 	if err != nil && req.Context().Err() == nil {
 		if cause := context.Cause(ctx); errors.Is(cause, errDeadline) || errors.Is(cause, errStalled) {
-			return nil, 0, &attemptTimeout{stalled: errors.Is(cause, errStalled)}
+			// The status, when one arrived, goes back with the timeout:
+			// a 2xx to a write means it was applied.
+			return nil, status, &attemptTimeout{stalled: errors.Is(cause, errStalled)}
 		}
 	}
 	return body, status, err
@@ -779,6 +789,21 @@ func (c *Client) timeoutError(req *http.Request, e *attemptTimeout) error {
 		msg += "; it was not retried and may have been applied, check before retrying"
 	}
 	return &jira4claude.TimeoutError{Err: &jira4claude.Error{Code: jira4claude.EInternal, Message: msg}}
+}
+
+// answerTimeoutError is the cause of an UnreadableAnswerError whose answer
+// timed out after its status arrived: a *jira4claude.TimeoutError that, unlike
+// timeoutError's, does not say the write may have been applied, since the
+// status said it was.
+func (c *Client) answerTimeoutError(e *attemptTimeout) error {
+	what := fmt.Sprintf("the rest of the answer did not arrive within %s", c.timeout)
+	if e.stalled {
+		what = fmt.Sprintf("the transfer stalled: nothing moved for %s", c.timeout)
+	}
+	return &jira4claude.TimeoutError{Err: &jira4claude.Error{
+		Code:    jira4claude.EInternal,
+		Message: what + " (--timeout sets the limit)",
+	}}
 }
 
 // watchdog cancels its context when kick has not been called for d: the idle

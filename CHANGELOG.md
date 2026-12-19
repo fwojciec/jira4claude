@@ -18,6 +18,18 @@ current behaviour in full.
   reported this way, the others are still sent, the summary error names it
   apart from the files that failed, and the exit code is that of the first
   file not cleanly uploaded.
+- A write that Jira answered 2xx but whose answer then stopped arriving
+  within `--timeout` was reported as a timeout that "may have been
+  applied", with nothing on stdout, although the status said it was
+  applied. `issue create`, `issue comment` and `attachment upload` now
+  report it as an answer that could not be read: the result is printed
+  without what only the answer held, exit 7, and the error says the write
+  was applied and not to repeat it. An upload of several files still stops
+  at such a timeout, with the file whose status arrived reported as
+  attached. Writes whose answer is not read (`issue update`'s write,
+  `issue assign`, `issue transition`, `link`, deletes) count as done once
+  the 2xx status arrives, as they already did when the answer was cut
+  short.
 
 ## v0.4.0 (2026-12-19): scripted input and output, attachments
 

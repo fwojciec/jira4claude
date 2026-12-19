@@ -22,8 +22,11 @@ as Markdown; the tool converts them to and from Jira's document format.
   through several issues or files stops at the first timeout and names what
   it did not try, so a server that stops answering ends the command after
   about that long, with exit 7. A write
-  that times out may have been applied, and its error says so. `--timeout 0`
-  waits forever.
+  that times out before Jira's status arrives may have been applied, and its
+  error says so. A write whose 2xx status arrived and whose answer then
+  timed out was applied: it is reported as an answer that could not be read
+  (see below), and a command working through several files still stops.
+  `--timeout 0` waits forever.
 - **stdout carries only data.** Errors, warnings and notices such as
   `[info] No issues found` go to stderr. With `--json`, stdout is JSON and each
   stderr line is one JSON object. `--help` and `--version` print text even
@@ -696,7 +699,8 @@ it again. When Jira answers that it attached a file but the answer cannot be
 read, the file's line is printed with an empty ID and MIME type
 (`<tab>6<tab><tab>notes.txt`), the command exits 7 and says not to send it
 again; `attachment list` shows its ID. With several files, each such file is
-reported this way and the others are still sent. Results print when the run ends, so after an interrupted run
+reported this way and the others are still sent, unless the answer timed
+out, which stops the run as any timeout does. Results print when the run ends, so after an interrupted run
 `attachment list` is also the way to see what was attached.
 
 `attachment delete ID` deletes at once and prints the deleted attachment's

@@ -708,6 +708,41 @@ func TestE2E(t *testing.T) {
 		assert.Len(t, e.stub.Requests(), 2, "one more request: the first upload")
 	})
 
+	t.Run("a write whose answer stalls after a 2xx status is reported as applied", func(t *testing.T) {
+		t.Parallel()
+		e := newE2EEnv(t, bin)
+		e.stub.stallWriteAnswers(t)
+		for _, name := range []string{"a.txt", "b.txt"} {
+			require.NoError(t, os.WriteFile(filepath.Join(e.work, name), []byte("a"), 0o600))
+		}
+
+		r := e.run("--timeout", "300ms", "issue", "create", "--summary", "Add retry")
+		assert.Equal(t, e2eRun{
+			stdout: "PROJ: created\n",
+			stderr: "[error] created an issue in PROJ, but Jira's answer could not be read, so its key is unknown " +
+				`(find it by its summary: issue list --jql "project = PROJ ORDER BY created DESC"); ` +
+				"the write was applied, do not repeat it: Jira answered POST /rest/api/3/issue with status 201, but its body could not be read: " +
+				"the rest of the answer did not arrive within 300ms (--timeout sets the limit)\n",
+			code: 7,
+		}, r)
+		assert.Equal(t, "Add retry", e.stub.issue("PROJ-101").Summary, "the issue was created")
+
+		r = e.run("--timeout", "300ms", "--json", "attachment", "upload", "PROJ-1", "a.txt", "b.txt")
+		assert.Equal(t, 7, r.code)
+		assert.JSONEq(t, `{"key":"PROJ-1","url":"`+e.stub.server.URL+`/browse/PROJ-1","action":"attachment_added","changes":{},
+			"attachments":[{"filename":"a.txt","size":1}]}`, r.stdout)
+		lines := stderrLines(t, r.stderr)
+		require.Len(t, lines, 2)
+		assert.Contains(t, lines[0]["message"], `the write was applied, do not repeat it`)
+		assert.Contains(t, lines[0]["message"], "the transfer stalled: nothing moved for 300ms")
+		assert.Equal(t, `could not upload 1 of 2 files; stopped after a timeout, not tried: "b.txt"; `+
+			`1 of 2 files was attached, but Jira's answer could not be read: "a.txt"; the write was applied, do not repeat it`,
+			lines[1]["message"])
+		assert.Equal(t, []string{"10000", "10001", "10101"}, e.stub.issue("PROJ-1").Attachments, "a.txt was attached")
+		assert.Equal(t, []string{"POST /rest/api/3/issue", "POST /rest/api/3/issue/PROJ-1/attachments"},
+			paths(writes(e.stub.Requests())), "each write sent once")
+	})
+
 	t.Run("a download that stalls leaves no partial file", func(t *testing.T) {
 		t.Parallel()
 		e := newE2EEnv(t, bin)

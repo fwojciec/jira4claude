@@ -251,3 +251,120 @@ func TestTimeout_Zero(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "TEST-1", issue.Key)
 }
+
+// statusThenStall answers every request with status and the start of a
+// body it promises to be longer, flushed, then waits until the client goes
+// away or the test ends: Jira's status arrived, its answer did not. It
+// counts requests.
+func statusThenStall(t *testing.T, status int) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var count atomic.Int32
+	done := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		count.Add(1)
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(`{"id":`))
+		w.(http.Flusher).Flush()
+		select {
+		case <-r.Context().Done():
+		case <-done:
+		}
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { close(done) })
+	return server, &count
+}
+
+// jir-zs5y: a write whose 2xx status arrived was applied, even when the
+// rest of the answer then times out: it is an UnreadableAnswerError, still
+// marked as a timeout (so that a batch stops), and never sent again.
+func TestTimeout_StatusArrivedThenStalled(t *testing.T) {
+	t.Parallel()
+
+	applied := []struct {
+		name   string
+		status int
+		want   string
+		call   func(ctx context.Context, c *jirahttp.Client) error
+	}{
+		{"POST an issue", http.StatusCreated,
+			"Jira answered POST /rest/api/3/issue with status 201, but its body could not be read: " +
+				"the rest of the answer did not arrive within 150ms (--timeout sets the limit)",
+			func(ctx context.Context, c *jirahttp.Client) error {
+				_, err := jirahttp.NewIssueService(c).Create(ctx, &jira4claude.Issue{Project: "TEST", Summary: "S", Type: "Task"})
+				return err
+			}},
+		{"POST a comment", http.StatusCreated,
+			"Jira answered POST /rest/api/3/issue/TEST-1/comment with status 201, but its body could not be read: " +
+				"the rest of the answer did not arrive within 150ms (--timeout sets the limit)",
+			func(ctx context.Context, c *jirahttp.Client) error {
+				_, err := jirahttp.NewIssueService(c).AddComment(ctx, "TEST-1", &jira4claude.ADFNode{Type: "doc", Version: 1})
+				return err
+			}},
+		{"upload", http.StatusOK,
+			`Jira accepted "a.txt" (HTTP 200), but its answer does not name the one attachment created: ` +
+				"Jira answered POST /rest/api/3/issue/TEST-1/attachments with status 200, but its body could not be read: " +
+				"the transfer stalled: nothing moved for 150ms (--timeout sets the limit)",
+			func(ctx context.Context, c *jirahttp.Client) error {
+				_, err := jirahttp.NewAttachmentService(c).Upload(ctx, "TEST-1", jira4claude.AttachmentFile{
+					Name: "a.txt", Size: 5,
+					Open: func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("hello")), nil },
+				})
+				return err
+			}},
+	}
+	for _, tt := range applied {
+		t.Run(tt.name+" is reported as applied", func(t *testing.T) {
+			t.Parallel()
+			server, count := statusThenStall(t, tt.status)
+
+			err := tt.call(context.Background(), timeoutClient(t, server.URL))
+
+			var unreadable *jira4claude.UnreadableAnswerError
+			require.ErrorAs(t, err, &unreadable)
+			assert.Equal(t, tt.want, unreadable.Err.Error())
+			assert.True(t, jira4claude.IsTimeout(err), "still a timeout, so that a batch stops")
+			assert.Equal(t, jira4claude.EInternal, jira4claude.ErrorCode(err))
+			assert.NotContains(t, err.Error(), "may have been applied")
+			assert.Equal(t, int32(1), count.Load(), "sent once")
+		})
+	}
+
+	t.Run("a GET is a timeout, not retried", func(t *testing.T) {
+		t.Parallel()
+		server, count := statusThenStall(t, http.StatusOK)
+
+		_, err := jirahttp.NewIssueService(timeoutClient(t, server.URL)).Get(context.Background(), "TEST-1")
+
+		require.Error(t, err)
+		var unreadable *jira4claude.UnreadableAnswerError
+		assert.NotErrorAs(t, err, &unreadable)
+		assert.True(t, jira4claude.IsTimeout(err))
+		assert.Equal(t, "GET /rest/api/3/issue/TEST-1 timed out (no answer from Jira within 150ms; --timeout sets the limit)", err.Error())
+		assert.Equal(t, int32(1), count.Load())
+	})
+
+	// A write whose answer is not read is done once its 2xx status arrives,
+	// as it is when that answer is cut short.
+	for name, call := range map[string]func(ctx context.Context, c *jirahttp.Client) error{
+		"PUT an assignee": func(ctx context.Context, c *jirahttp.Client) error {
+			return jirahttp.NewIssueService(c).Assign(ctx, "TEST-1", "abc")
+		},
+		"DELETE an attachment": func(ctx context.Context, c *jirahttp.Client) error {
+			return jirahttp.NewAttachmentService(c).Delete(ctx, "10000")
+		},
+	} {
+		t.Run(name+" whose answer is not read is done, not retried", func(t *testing.T) {
+			t.Parallel()
+			server, count := statusThenStall(t, http.StatusOK)
+
+			err := call(context.Background(), timeoutClient(t, server.URL))
+
+			require.NoError(t, err)
+			assert.Equal(t, int32(1), count.Load())
+		})
+	}
+}
