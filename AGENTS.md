@@ -44,9 +44,11 @@ outside contributions.
 **Releases**: `j4c` is distributed as source and installed with `go install`. A release
 is a tag `vX.Y.Z` on `main` plus a GitHub release whose notes are that version's
 `CHANGELOG.md` section; nothing is built or uploaded. The owner approves the version
-number and the tag. Commits before this rule still carry a GoReleaser workflow
-(`Release`), which is disabled on GitHub. Keep it disabled: a tag runs the workflow of
-the commit it points at.
+number and the tag. Tag only commits from `082ad37` on: older commits still carry a
+GoReleaser workflow (`Release`), and a tag runs the workflow of the commit it points at.
+That workflow is disabled on GitHub, but do not rely on it: the push that deleted the
+file from `main` switched it back on, and tagging v0.3.0 started a run that had to be
+cancelled.
 
 ## Architecture Patterns
 
