@@ -41,6 +41,13 @@ on it.
 No pull requests for routine work: local validation is the gate. Pull requests are for
 outside contributions.
 
+**Releases**: `j4c` is distributed as source and installed with `go install`. A release
+is a tag `vX.Y.Z` on `main` plus a GitHub release whose notes are that version's
+`CHANGELOG.md` section; nothing is built or uploaded. The owner approves the version
+number and the tag. Commits before this rule still carry a GoReleaser workflow
+(`Release`), which is disabled on GitHub. Keep it disabled: a tag runs the workflow of
+the commit it points at.
+
 ## Architecture Patterns
 
 **Ben Johnson Pattern**:

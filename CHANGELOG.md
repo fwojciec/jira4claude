@@ -3,7 +3,7 @@
 Changes that affect people and scripts using `j4c`. The README describes the
 current behaviour in full.
 
-## v0.4.0 (unreleased): scripted input and output, attachments
+## v0.4.0 (2026-12-19): scripted input and output, attachments
 
 ### Breaking changes
 
@@ -247,6 +247,22 @@ Migration: keep placeholder tokens as you keep mentions, or pass `--force`
 to remove one. Treat the new warnings as reports of what the edit changes in
 Jira; to keep an inline comment, leave its paragraph unchanged.
 
+**`j4c` is installed from source; the Homebrew formula is gone.** A release
+is a tag with no prebuilt binaries, and `fwojciec/tap/j4c` is removed from
+the tap, where it stopped at v0.2.0.
+
+Migration: `brew uninstall j4c`, then
+`go install github.com/fwojciec/jira4claude/cmd/j4c@latest`, which needs a Go
+toolchain.
+
+**`--version` prints the module version.** It is the tag for a tagged
+install and a version derived from the commit for a build from a checkout.
+
+```text
+before:  0.2.0 (1a2b3c4)
+after:   v0.4.0
+```
+
 ### Added
 
 - `issue view KEY...` takes several keys. Text pages are a blank line apart;
@@ -352,7 +368,7 @@ Jira; to keep an inline comment, leave its paragraph unchanged.
   (inline comments, colours, a layout's columns); the write keeps that
   content. Markdown has no way to show it.
 
-## v0.3.0 (unreleased): write safety
+## v0.3.0 (2026-12-19): write safety
 
 ### Breaking changes
 
@@ -503,6 +519,10 @@ company-managed project.
 
 ### Known limits
 
+- This version was tagged after the work on v0.4.0, at the last commit of its
+  own work. It has no Homebrew formula although its README names one, and
+  `j4c --version` prints `dev (none)`; install it with
+  `go install github.com/fwojciec/jira4claude/cmd/j4c@v0.3.0`.
 - None of this was run against a live Jira site. In particular it is
   unverified that Jira accepts a media node sent back unchanged, that
   `"description": null` clears a description, and that every project accepts

@@ -69,9 +69,12 @@ as Markdown; the tool converts them to and from Jira's document format.
 ## Install and configure
 
 ```bash
-brew install fwojciec/tap/j4c
-# or: go install github.com/fwojciec/jira4claude/cmd/j4c@latest
+go install github.com/fwojciec/jira4claude/cmd/j4c@latest
 ```
+
+This needs a Go toolchain and puts `j4c` in Go's bin directory
+(`$(go env GOPATH)/bin`); run it again to upgrade. There are no prebuilt
+binaries and no Homebrew formula.
 
 Credentials come from `~/.netrc`. Create an API token in
 [Atlassian Account Settings](https://id.atlassian.com/manage-profile/security/api-tokens), then:

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -15,14 +16,6 @@ import (
 	"github.com/fwojciec/jira4claude/json"
 	"github.com/fwojciec/jira4claude/markdown"
 	"github.com/fwojciec/jira4claude/yaml"
-)
-
-// Version information set by goreleaser ldflags.
-//
-//nolint:gochecknoglobals // Set at build time via ldflags
-var (
-	version = "dev"
-	commit  = "none"
 )
 
 // CLI defines the command structure for j4c.
@@ -104,10 +97,22 @@ func main() {
 	os.Exit(Run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, defaultDeps()))
 }
 
+// VersionText is what --version prints: the module version the Go toolchain
+// recorded in the binary, which is the tag for "go install ...@v0.4.0" and a
+// version derived from the commit for a build from a checkout. It is "dev"
+// when the binary holds no version, as in a test binary or a build without
+// version control information. info and ok are debug.ReadBuildInfo's results.
+func VersionText(info *debug.BuildInfo, ok bool) string {
+	if !ok || info.Main.Version == "" || info.Main.Version == "(devel)" {
+		return "dev"
+	}
+	return info.Main.Version
+}
+
 // defaultDeps returns the production dependencies.
 func defaultDeps() Deps {
 	return Deps{
-		Version:              version + " (" + commit + ")",
+		Version:              VersionText(debug.ReadBuildInfo()),
 		LoadConfig:           loadConfig,
 		NewServices:          newHTTPServices,
 		NewAttachmentService: newHTTPAttachmentService,
