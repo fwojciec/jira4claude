@@ -50,7 +50,9 @@ type AttachmentService interface {
 	Download(ctx context.Context, id string, w io.Writer) (int64, error)
 
 	// Upload attaches one file to the issue with the given key and returns
-	// the attachment Jira created.
+	// the attachment Jira created. When Jira applied the upload but its
+	// answer could not be read, so that the attachment's ID is unknown, the
+	// error is a *UnreadableAnswerError.
 	Upload(ctx context.Context, key string, file AttachmentFile) (*Attachment, error)
 
 	// Get returns the attachment with the given ID.
@@ -207,6 +209,32 @@ type AttachmentView struct {
 	Size     int64  `json:"size"`
 	Author   string `json:"author,omitempty"`
 	Created  string `json:"created,omitempty"`
+
+	// unanswered marks the view AttachedWithoutAnswer makes; nothing else
+	// can set it.
+	unanswered bool
+}
+
+// AttachedWithoutAnswer is the view of a file that Jira attached but whose
+// answer could not be read: it holds what is known locally, the name the
+// file was sent under and the bytes sent. What only the answer held, the ID
+// and the MIME type, is empty, and its JSON leaves the id and mimeType keys
+// out, as a create whose answer could not be read leaves out its key.
+func AttachedWithoutAnswer(name string, size int64) AttachmentView {
+	return AttachmentView{Filename: name, Size: size, unanswered: true}
+}
+
+// MarshalJSON encodes the view with all its keys, empty or not, except for
+// a view made by AttachedWithoutAnswer, which has no id or mimeType.
+func (v AttachmentView) MarshalJSON() ([]byte, error) {
+	if v.unanswered {
+		return marshalLiteral(struct {
+			Filename string `json:"filename"`
+			Size     int64  `json:"size"`
+		}{v.Filename, v.Size})
+	}
+	type plain AttachmentView
+	return marshalLiteral(plain(v))
 }
 
 // SavedAttachmentView is an attachment saved to a local file. Filename is the

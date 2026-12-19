@@ -166,7 +166,9 @@ func checkID(id string) error {
 // per call and the same for every attempt. GetBody calls file.Open again, so
 // a POST retried after a 429 (the only status DoRequest retries a POST on)
 // sends the whole file again. A 5xx or a connection error is not retried and
-// says the upload may have been applied.
+// says the upload may have been applied. A 2xx whose answer does not name
+// the one attachment created is a *jira4claude.UnreadableAnswerError: the
+// file was attached.
 //
 // Redirects are not followed: a 307 or 308 would send the file again to
 // whatever host the Location header names.
@@ -210,7 +212,7 @@ func (s *AttachmentService) Upload(ctx context.Context, key string, file jira4cl
 	var unreadable *jira4claude.UnreadableAnswerError
 	switch {
 	case errors.As(err, &unreadable):
-		return nil, acceptedUnnamed(file, key, status, unreadable.Err)
+		return nil, acceptedUnnamed(file, status, unreadable.Err)
 	case status == http.StatusRequestEntityTooLarge:
 		return nil, tooLargeError(file, respBody)
 	case isRedirectStatus(status):
@@ -226,21 +228,23 @@ func (s *AttachmentService) Upload(ctx context.Context, key string, file jira4cl
 	var entries []attachmentResponse
 	err = json.Unmarshal(respBody, &entries)
 	if err != nil || len(entries) != 1 || entries[0].ID == "" {
-		return nil, acceptedUnnamed(file, key, status, err)
+		return nil, acceptedUnnamed(file, status, err)
 	}
 	return mapAttachments(entries)[0], nil
 }
 
 // acceptedUnnamed is the error of an upload Jira accepted (a 2xx) whose
 // answer does not name the one attachment created: its body is cut short,
-// is not the JSON expected, or names none or several. The file was attached.
-func acceptedUnnamed(file jira4claude.AttachmentFile, key string, status int, cause error) error {
-	return &jira4claude.Error{
+// is not the JSON expected, or names none or several. The file was attached,
+// so the error is a *jira4claude.UnreadableAnswerError: the caller reports
+// the upload as done and does not send the file again.
+func acceptedUnnamed(file jira4claude.AttachmentFile, status int, cause error) error {
+	return &jira4claude.UnreadableAnswerError{Err: &jira4claude.Error{
 		Code: jira4claude.EInternal,
-		Message: fmt.Sprintf("Jira accepted %q (HTTP %d), but its response does not name the one attachment created; check with attachment list %s before uploading again",
-			file.Name, status, key),
+		Message: fmt.Sprintf("Jira accepted %q (HTTP %d), but its answer does not name the one attachment created",
+			file.Name, status),
 		Inner: cause,
-	}
+	}}
 }
 
 // multipartFrame returns what a multipart/form-data body of one file part

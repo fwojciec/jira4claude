@@ -36,9 +36,10 @@ as Markdown; the tool converts them to and from Jira's document format.
   files, `issue create` whose separate assignment step failed (the new key is
   printed), `issue update` and `issue assign` whose read-back failed
   (the write was applied; the error says not to repeat it), and
-  `issue create` and `issue comment` whose answer from Jira could not be
-  read (the write was applied, but the result has no key or no comment ID;
-  the error says not to repeat it and how to find it). When every key
+  `issue create`, `issue comment` and `attachment upload` whose answer
+  from Jira could not be read (the write was applied, but the result has
+  no key, no comment ID or no attachment ID; the error says not to repeat
+  it and how to find it). When every key
   or file of a several-item command fails, text mode prints nothing on
   stdout, but `--json` still prints the empty result so that stdout always
   parses: `[]` for `issue view` with several keys and for
@@ -60,10 +61,12 @@ as Markdown; the tool converts them to and from Jira's document format.
   was applied but reading the issue back failed, the result is still printed
   (an update without `updated`, an assign naming the account ID sent), and
   the command fails with the code of the failed read. When Jira accepted an
-  `issue create` or `issue comment` but its answer could not be read, the
-  result is printed without what only the answer held (`PROJ: created`
-  names the project, as the key is unknown; `PROJ-123: added comment` has no
-  ID), and the command exits 7 with an error saying the write was applied.
+  `issue create`, `issue comment` or the upload of a file but its answer
+  could not be read, the result is printed without what only the answer
+  held (`PROJ: created` names the project, as the key is unknown;
+  `PROJ-123: added comment` has no ID; an uploaded file's line has an empty
+  ID and MIME type, and its `--json` entry no `id` or `mimeType`), and the
+  command exits 7 with an error saying the write was applied.
   Any 2xx answer counts as a write done.
 
 ## Install and configure
@@ -689,7 +692,11 @@ j4c attachment upload PROJ-123 notes.txt
 
 An upload is not retried after a server error or a lost connection, because
 Jira may already have attached the file. Run `attachment list` before sending
-it again. Results print when the run ends, so after an interrupted run
+it again. When Jira answers that it attached a file but the answer cannot be
+read, the file's line is printed with an empty ID and MIME type
+(`<tab>6<tab><tab>notes.txt`), the command exits 7 and says not to send it
+again; `attachment list` shows its ID. With several files, each such file is
+reported this way and the others are still sent. Results print when the run ends, so after an interrupted run
 `attachment list` is also the way to see what was attached.
 
 `attachment delete ID` deletes at once and prints the deleted attachment's

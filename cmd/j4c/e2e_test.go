@@ -627,6 +627,38 @@ func TestE2E(t *testing.T) {
 		}
 	})
 
+	t.Run("an upload whose answer cannot be read still reports the attached file", func(t *testing.T) {
+		t.Parallel()
+		e := newE2EEnv(t, bin)
+		e.stub.mu.Lock()
+		e.stub.garbleUploads = true
+		e.stub.mu.Unlock()
+		require.NoError(t, os.WriteFile(filepath.Join(e.work, "notes.txt"), []byte("notes\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(e.work, "run.txt"), []byte("run 42 ok\n"), 0o600))
+
+		r := e.run("attachment", "upload", "PROJ-1", "notes.txt")
+		assert.Equal(t, e2eRun{
+			stdout: "\t6\t\tnotes.txt\n",
+			stderr: `[error] attached "notes.txt" to PROJ-1, but Jira's answer could not be read, so its attachment ID is unknown ` +
+				"(attachment list PROJ-1 lists it); the write was applied, do not repeat it: " +
+				`Jira accepted "notes.txt" (HTTP 200), but its answer does not name the one attachment created: ` +
+				"invalid character '<' looking for beginning of value\n",
+			code: 7,
+		}, r)
+
+		r = e.run("--json", "attachment", "upload", "PROJ-1", "notes.txt", "run.txt")
+		assert.Equal(t, 7, r.code)
+		assert.JSONEq(t, `{"key":"PROJ-1","url":"`+e.stub.server.URL+`/browse/PROJ-1","action":"attachment_added","changes":{},
+			"attachments":[{"filename":"notes.txt","size":6},{"filename":"run.txt","size":10}]}`, r.stdout)
+		lines := stderrLines(t, r.stderr)
+		require.Len(t, lines, 3)
+		assert.Equal(t, `2 of 2 files were attached, but Jira's answer could not be read: "notes.txt", "run.txt"; `+
+			"the writes were applied, do not repeat them", lines[2]["message"])
+
+		assert.Equal(t, []string{"10000", "10001", "10101", "10102", "10103"}, e.stub.issue("PROJ-1").Attachments, "each file was attached")
+		assert.Len(t, writes(e.stub.Requests()), 3, "each file sent once")
+	})
+
 	t.Run("attachment delete", func(t *testing.T) {
 		t.Parallel()
 		e := newE2EEnv(t, bin)

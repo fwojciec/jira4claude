@@ -49,6 +49,10 @@ type stubJira struct {
 	// carry a body that is not JSON, as a proxy's error page might.
 	garbleCreated bool
 
+	// garbleUploads makes every 200 answer to an attachment upload, after
+	// the file is attached, carry a body that is not JSON.
+	garbleUploads bool
+
 	// mediaStall, when set, makes the media host stall mid-body (see
 	// stallMedia).
 	mediaStall chan struct{}
@@ -273,7 +277,8 @@ func (s *stubJira) serveJira(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	status, body := s.route(req)
-	if status == http.StatusCreated && s.garbleCreated {
+	upload := req.Method == http.MethodPost && strings.HasSuffix(req.Path, "/attachments")
+	if (status == http.StatusCreated && s.garbleCreated) || (status == http.StatusOK && upload && s.garbleUploads) {
 		w.Header().Set("Content-Type", "text/html")
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte("<html><body>Created</body></html>"))

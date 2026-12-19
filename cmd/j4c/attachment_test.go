@@ -80,6 +80,20 @@ func TestRun_AttachmentList(t *testing.T) {
 		assert.Empty(t, res.stderr)
 	})
 
+	// jir-0z1l: only an upload whose answer could not be read leaves out id
+	// and mimeType; an attachment Jira reports with them empty keeps both
+	// keys, as it always has.
+	t.Run("--json keeps an empty MIME type and ID of an attachment Jira reports", func(t *testing.T) {
+		t.Parallel()
+
+		svc := attachmentLister([]*jira4claude.Attachment{{Filename: "raw", Size: 3}}, nil)
+
+		res := runCLI(t, attachmentDeps(t, svc), "--json", "attachment", "list", "TEST-1")
+
+		assert.Equal(t, 0, res.code)
+		assertJSONInOrder(t, `[{"id":"","filename":"raw","mimeType":"","size":3}]`, res.stdout)
+	})
+
 	t.Run("passes the loaded config to the attachment service factory", func(t *testing.T) {
 		t.Parallel()
 

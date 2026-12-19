@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -15,7 +16,7 @@ import (
 type AttachmentCmd struct {
 	List     AttachmentListCmd     `cmd:"" help:"List the attachments of an issue: one tab-separated line each (ID, bytes, MIME type, filename)"`
 	Download AttachmentDownloadCmd `cmd:"" help:"Save attachments of an issue into a directory; prints one saved path per line"`
-	Upload   AttachmentUploadCmd   `cmd:"" help:"Attach local files to an issue, one request per file; prints one line per new attachment (ID, bytes, MIME type, filename) when the run ends. If a run is interrupted, attachment list KEY shows what was attached"`
+	Upload   AttachmentUploadCmd   `cmd:"" help:"Attach local files to an issue, one request per file; prints one line per new attachment (ID, bytes, MIME type, filename) when the run ends; a file Jira attached but whose answer could not be read has an empty ID and MIME type, and the command exits 7 (do not send it again). If a run is interrupted, attachment list KEY shows what was attached"`
 	Delete   AttachmentDeleteCmd   `cmd:"" help:"Delete an attachment permanently, with no confirmation; prints the deleted attachment (ID, bytes, MIME type, filename). A delete Jira answers not found after the attachment was read counts as done: it was already gone"`
 }
 
@@ -277,6 +278,15 @@ type AttachmentUploadCmd struct {
 // file that fails is returned as it is, with nothing on stdout, as for any
 // failed write.
 //
+// A file that Jira attached but whose answer could not be read (an
+// UnreadableAnswerError) is in the result, in its place, with what is known
+// locally, its name and the bytes sent, and no ID or MIME type, which only
+// the answer held; as for issue create and comment, an error with the
+// answer's code says the write was applied and must not be repeated. With
+// several files it counts, with the failures, toward the summary error,
+// which names it apart from them, and toward its code, that of the first
+// file not cleanly uploaded. It does not stop the run.
+//
 // The result is printed when the run ends. If a run is interrupted, attachment
 // list KEY shows what was attached.
 func (c *AttachmentUploadCmd) Run(ctx *AttachmentContext) error {
@@ -290,9 +300,9 @@ func (c *AttachmentUploadCmd) Run(ctx *AttachmentContext) error {
 	}()
 	warnSameNames(ctx.Printer, uploads)
 
-	added := make([]*jira4claude.Attachment, 0, len(uploads.Files))
-	var failed, notTried []string
-	var firstErr, stopErr error
+	added := make([]jira4claude.AttachmentView, 0, len(uploads.Files))
+	var failed, notTried, unread []string
+	var firstErr, stopErr, singleErr error
 	for i, file := range uploads.Files {
 		path := uploads.Paths[i]
 		if stopErr != nil {
@@ -300,6 +310,26 @@ func (c *AttachmentUploadCmd) Run(ctx *AttachmentContext) error {
 			continue
 		}
 		a, err := ctx.Service.Upload(context.Background(), c.Key, file)
+		if unreadable := (*jira4claude.UnreadableAnswerError)(nil); errors.As(err, &unreadable) {
+			// The file is attached; only what Jira's answer held is
+			// unknown. Sending it again would attach it twice.
+			added = append(added, jira4claude.AttachedWithoutAnswer(file.Name, file.Size))
+			appliedErr := attachedWithoutID(c.Key, file.Name, unreadable)
+			if len(uploads.Files) == 1 {
+				singleErr = appliedErr
+				continue
+			}
+			ctx.Printer.Error(&jira4claude.Error{
+				Code:    jira4claude.ErrorCode(appliedErr),
+				Message: fmt.Sprintf("file %q", path),
+				Inner:   appliedErr,
+			})
+			unread = append(unread, strconv.Quote(path))
+			if firstErr == nil {
+				firstErr = appliedErr
+			}
+			continue
+		}
 		if err != nil {
 			if len(uploads.Files) == 1 {
 				return err
@@ -318,25 +348,51 @@ func (c *AttachmentUploadCmd) Run(ctx *AttachmentContext) error {
 			}
 			continue
 		}
-		added = append(added, a)
+		added = append(added, jira4claude.ToAttachmentViews([]*jira4claude.Attachment{a})...)
 	}
 
 	// Printed even when every file failed: --json then prints the result
 	// with attachments [], so that stdout always parses; text mode prints a
 	// line per attachment, so nothing.
 	result := newResult(ctx.Config, c.Key, jira4claude.ActionAttachmentAdded)
-	result.Attachments = jira4claude.ToAttachmentViews(added)
+	result.Attachments = added
 	ctx.Printer.Mutation(result)
-	if len(failed) == 0 {
+	if singleErr != nil {
+		return singleErr
+	}
+	if len(failed) == 0 && len(unread) == 0 {
 		return nil
 	}
-	msg := fmt.Sprintf("could not upload %d of %d files: %s",
-		len(failed)+len(notTried), len(uploads.Files), strings.Join(failed, ", "))
-	if stopErr != nil {
-		msg += fmt.Sprintf("; stopped after %s, not tried: %s",
-			stopReason(stopErr), strings.Join(notTried, ", "))
+	var parts []string
+	if len(failed) > 0 {
+		msg := fmt.Sprintf("could not upload %d of %d files: %s",
+			len(failed)+len(notTried), len(uploads.Files), strings.Join(failed, ", "))
+		if stopErr != nil {
+			msg += fmt.Sprintf("; stopped after %s, not tried: %s",
+				stopReason(stopErr), strings.Join(notTried, ", "))
+		}
+		parts = append(parts, msg)
 	}
-	return &jira4claude.Error{Code: jira4claude.ErrorCode(firstErr), Message: msg}
+	if len(unread) == 1 {
+		parts = append(parts, fmt.Sprintf("1 of %d files was attached, but Jira's answer could not be read: %s; the write was applied, do not repeat it",
+			len(uploads.Files), unread[0]))
+	} else if len(unread) > 1 {
+		parts = append(parts, fmt.Sprintf("%d of %d files were attached, but Jira's answer could not be read: %s; the writes were applied, do not repeat them",
+			len(unread), len(uploads.Files), strings.Join(unread, ", ")))
+	}
+	return &jira4claude.Error{Code: jira4claude.ErrorCode(firstErr), Message: strings.Join(parts, "; ")}
+}
+
+// attachedWithoutID is the error of an upload that Jira applied but whose
+// answer could not be read: it has the answer's code and says that the file
+// was attached, how to find its ID, and that the upload must not be repeated.
+func attachedWithoutID(key, name string, unreadable *jira4claude.UnreadableAnswerError) error {
+	return &jira4claude.Error{
+		Code: jira4claude.ErrorCode(unreadable.Err),
+		Message: fmt.Sprintf("attached %q to %s, but Jira's answer could not be read, so its attachment ID is unknown "+
+			"(attachment list %s lists it); the write was applied, do not repeat it", name, key, key),
+		Inner: unreadable.Err,
+	}
 }
 
 // stopsUpload reports whether a failure to upload one file would repeat for

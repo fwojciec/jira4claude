@@ -287,3 +287,28 @@ func TestLocalNames(t *testing.T) {
 		assert.Empty(t, names)
 	})
 }
+
+func TestAttachmentView_MarshalJSON(t *testing.T) {
+	t.Parallel()
+
+	t.Run("an attachment keeps every key, empty or not", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := json.Marshal(jira4claude.AttachmentView{Filename: "a<b", Size: 3})
+
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"id":"","filename":"a<b","mimeType":"","size":3}`, string(got))
+	})
+
+	t.Run("a file attached without a readable answer has no id or mimeType", func(t *testing.T) {
+		t.Parallel()
+
+		view := jira4claude.AttachedWithoutAnswer("a.txt", 5)
+		got, err := json.Marshal(view)
+
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"filename":"a.txt","size":5}`, string(got))
+		assert.Empty(t, view.ID)
+		assert.Empty(t, view.MimeType)
+	})
+}

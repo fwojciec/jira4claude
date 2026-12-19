@@ -407,9 +407,10 @@ func TestAttachmentService_Upload(t *testing.T) {
 
 			require.Error(t, err)
 			assert.Nil(t, got)
+			var unreadable *jira4claude.UnreadableAnswerError
+			require.ErrorAs(t, err, &unreadable, "the write was applied (jir-0z1l)")
 			assert.Equal(t, jira4claude.EInternal, jira4claude.ErrorCode(err))
-			assert.Contains(t, err.Error(), `Jira accepted "notes.txt" (HTTP 200)`)
-			assert.Contains(t, err.Error(), "attachment list TEST-1")
+			assert.Contains(t, err.Error(), `Jira accepted "notes.txt" (HTTP 200), but its answer does not name the one attachment created`)
 		})
 	}
 
@@ -432,6 +433,9 @@ func TestAttachmentService_Upload(t *testing.T) {
 		_, err := svc.Upload(context.Background(), "TEST-1", memFile("notes.txt", "hello world", nil))
 
 		require.Error(t, err)
+		var unreadable *jira4claude.UnreadableAnswerError
+		require.ErrorAs(t, err, &unreadable, "the write was applied (jir-0z1l)")
+		assert.Equal(t, jira4claude.EInternal, jira4claude.ErrorCode(err))
 		assert.Contains(t, err.Error(), `Jira accepted "notes.txt" (HTTP 200)`)
 		assert.NotContains(t, err.Error(), "may have been applied")
 		assert.Equal(t, int32(1), posts.Load())

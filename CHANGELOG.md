@@ -3,6 +3,22 @@
 Changes that affect people and scripts using `j4c`. The README describes the
 current behaviour in full.
 
+## v0.4.1 (unreleased)
+
+### Fixed
+
+- `attachment upload` printed nothing on stdout for a file Jira answered
+  2xx with a body the tool could not read, although the file was attached;
+  only the error, exit 7, said to check `attachment list`, and a script
+  reading stdout had no record of it. As `issue create` and `issue comment`
+  do, the file is now printed with what is known (its line has an empty ID
+  and MIME type; its `--json` entry has `filename` and `size` only), and the
+  error says the write was applied, not to repeat it, and that
+  `attachment list` shows its ID. With several files, each such file is
+  reported this way, the others are still sent, the summary error names it
+  apart from the files that failed, and the exit code is that of the first
+  file not cleanly uploaded.
+
 ## v0.4.0 (2026-12-19): scripted input and output, attachments
 
 ### Breaking changes
