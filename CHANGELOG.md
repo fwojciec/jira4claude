@@ -3,7 +3,7 @@
 Changes that affect people and scripts using `j4c`. The README describes the
 current behaviour in full.
 
-## v0.4.1 (unreleased)
+## v0.4.1 (2026-12-19): applied writes whose answer was lost are reported as applied
 
 ### Fixed
 
